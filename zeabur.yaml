@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=https://schema.zeabur.app/template.json
+apiVersion: zeabur.com/v1
+kind: Template
+metadata:
+  name: On-Hand Stock Analyzer
+spec:
+  description: FastAPI backend plus React frontend for screenshot-based portfolio analysis.
+  variables:
+    - key: BACKEND_DOMAIN
+      type: DOMAIN
+      name: Backend Domain
+      description: Public domain that will serve the FastAPI backend.
+    - key: FRONTEND_DOMAIN
+      type: DOMAIN
+      name: Frontend Domain
+      description: Public domain for the React web app.
+    - key: OPENAI_API_KEY
+      type: STRING
+      name: OpenAI API Key
+      description: Optional key for enabling GPT Vision + GPT-5.
+    - key: FMP_API_KEY
+      type: STRING
+      name: FMP API Key
+      description: Optional key for live quote enrichment.
+  services:
+    - name: backend
+      template: GIT
+      domainKey: BACKEND_DOMAIN
+      spec:
+        source:
+          source: GITHUB
+          repo: 1093938638
+          branch: main
+          rootDirectory: backend
+          dockerfile: |
+            FROM python:3.11-slim
+
+            ENV PYTHONDONTWRITEBYTECODE=1 \
+                PYTHONUNBUFFERED=1 \
+                PYTHONPATH=/app
+
+            WORKDIR /app
+
+            COPY backend/requirements.txt requirements.txt
+            RUN pip install --no-cache-dir -r requirements.txt
+
+            COPY backend ./backend
+
+            ENV PORT=8000
+            EXPOSE 8000
+
+            CMD ["sh", "-c", "uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+        ports:
+          - id: web
+            port: 8000
+            type: HTTP
+        volumes:
+          - id: uploads
+            dir: /app/backend/storage/uploads
+        env:
+          ENVIRONMENT:
+            default: production
+          OPENAI_API_KEY:
+            default: ${OPENAI_API_KEY}
+          FMP_API_KEY:
+            default: ${FMP_API_KEY}
+          BASE_CURRENCY:
+            default: USD
+    - name: frontend
+      template: GIT
+      domainKey: FRONTEND_DOMAIN
+      spec:
+        source:
+          source: GITHUB
+          repo: 1093938638
+          branch: main
+          rootDirectory: frontend
+          dockerfile: |
+            FROM node:20-bullseye-slim AS build
+            WORKDIR /app
+
+            COPY frontend/package*.json ./
+            RUN npm ci
+
+            COPY frontend .
+            RUN npm run build
+
+            FROM node:20-bullseye-slim AS runtime
+            WORKDIR /app
+
+            RUN npm install -g serve
+            COPY --from=build /app/dist ./dist
+
+            ENV PORT=4173
+            EXPOSE 4173
+
+            CMD ["sh", "-c", "serve -s dist -l tcp://0.0.0.0:${PORT:-4173}"]
+        ports:
+          - id: web
+            port: 4173
+            type: HTTP
+        env:
+          VITE_API_BASE_URL:
+            default: https://${BACKEND_DOMAIN}
